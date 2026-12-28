@@ -16,7 +16,7 @@ Core 是 `marspi-cli` 和 `marspi-graph` 的底层依赖。**不依赖任何 TUI
 |------|------|
 | [`agent`](./agent/) | **ReAct 主循环**：Runner、事件发射器、LLM 调用 + 工具执行编排 |
 | [`agentctx`](./agentctx/) | **上下文管理**：消息追加、三级压缩（micro / session / full compact） |
-| [`llm`](./llm/) | 可注入的 Model、Provider 适配器、流式 SSE、Smart Routing |
+| [`llm`](./llm/) | 可注入的 Model、Provider 适配器、流式 SSE |
 | [`tool`](./tool/) | **工具内核**：Tool 接口、Registry、Provider、schema、执行与取消 |
 | [`mcp`](./mcp/) | **MCP 集成**：stdio MCP 服务器管理，tools/list + tools/call 协议 |
 | [`console`](./console/) | **控制台抽象**：Reporter 接口（Nop / Text / TUI），供 CLI 层注入 |
@@ -24,7 +24,6 @@ Core 是 `marspi-cli` 和 `marspi-graph` 的底层依赖。**不依赖任何 TUI
 | [`agentctx`](./agentctx/) | **上下文压缩**：micro → session → full compact 三级策略 |
 | [`memory`](./memory/) | **长期记忆**：Markdown 文件按日追加，关键词打分检索 |
 | [`skill`](./skill/) | **技能系统**：SKILL.md 解析加载，按名称/标签检索 |
-| [`flash`](./flash/) | **思考框架**：关键词触发结构化思维引导（debug / design / explain / optimize / implement） |
 | [`logx`](./logx/) | **日志工具**：调试日志条件输出 |
 
 ---
@@ -113,7 +112,6 @@ type Model interface {
 | 特性 | 说明 |
 |------|------|
 | **流式 SSE** | 实时输出 content / reasoning 增量 |
-| **Smart Routing** | 关键词 + LLM 混合评分，自动在 low / medium / high 三级模型间路由 |
 | **累加器** | SSE 流式分片合并为完整 Message |
 
 ---
@@ -223,20 +221,6 @@ results := mm.Search("editor preference", 5)
 
 ---
 
-## 💭 思考框架（Flash）
-
-根据用户输入关键词自动选择结构化思维模板：
-
-| 框架 | 触发关键词 | 用途 |
-|------|-----------|------|
-| `debug` | bug, error, 报错, crash, fix… | 问题排查 |
-| `design` | 设计, architect, 架构, refactor… | 架构设计 |
-| `explain` | 什么是, explain, what is, read… | 解释说明 |
-| `optimize` | 优化, performance, 性能… | 性能优化 |
-| `implement` | 实现, implement, create, build… | 代码实现 |
-
----
-
 ## 📁 项目结构
 
 ```
@@ -257,7 +241,6 @@ marspi-core/
 │   ├── provider_model.go # Provider 适配器
 │   ├── provider.go      # 请求和响应转换
 │   ├── openai.go        # OpenAI 兼容实现
-│   ├── routed.go        # Smart Routing
 │   ├── sse.go           # SSE 流式解析
 │   ├── stream.go        # 流式累加器
 │   └── types.go         # 消息/响应/工具调用类型
@@ -276,8 +259,6 @@ marspi-core/
 │   └── memory.go        # Manager（Markdown）
 ├── skill/               # 技能系统
 │   └── skill.go         # SKILL.md 加载
-├── flash/               # 思考框架
-│   └── flash.go         # 关键词匹配 + 模板
 ├── config/              # 配置加载
 │   └── config.go        # MARS_* 环境变量
 ├── console/             # 控制台抽象

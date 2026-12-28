@@ -5,7 +5,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mars/marspi-core/flash"
 	"github.com/mars/marspi-core/llm"
 )
 
@@ -224,38 +223,6 @@ func (m *Manager) SummarizeRecentTurns(nTurns int) string {
 
 // DetectLoop 是 detectLoop 的导出封装（供 flashext 使用）。
 func (m *Manager) DetectLoop(threshold int) (bool, string) { return m.detectLoop(threshold) }
-
-// AssessComplexity 判断是否需要深思路径，返回 "deep" 或 "fast"，对齐 assess_complexity。
-func (m *Manager) AssessComplexity() string {
-	toolPattern := m.ToolPattern(10)
-	toolCtx := m.ToolContext(10, 800)
-	if len(toolCtx) > 2000 {
-		return "deep"
-	}
-	if len(toolPattern) > 0 {
-		nonRead := map[string]bool{}
-		for _, t := range toolPattern {
-			if t != "read" {
-				nonRead[t] = true
-			}
-		}
-		if len(nonRead) >= 4 {
-			return "deep"
-		}
-		uniq := map[string]bool{}
-		for _, t := range toolPattern {
-			uniq[t] = true
-		}
-		if len(toolPattern) >= 5 && len(uniq) == 1 {
-			return "deep"
-		}
-	}
-	fw := flash.Match(m.LastUserContent(), nil)
-	if fw == "design" || fw == "optimize" || fw == "reevaluate" {
-		return "deep"
-	}
-	return "fast"
-}
 
 func contentToString(v any) string {
 	switch x := v.(type) {
