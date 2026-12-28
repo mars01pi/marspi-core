@@ -1,9 +1,11 @@
 package agentctx
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -106,5 +108,49 @@ func TestFullCompactRollbackOnFailure(t *testing.T) {
 	}
 	if len(m.Messages) != 1 || m.Messages[0]["content"] != "q" {
 		t.Fatalf("prompt should be rolled back, got %+v", m.Messages)
+	}
+}
+
+func TestCompactRejectsIncompleteResponses(t *testing.T) {
+	for _, scenario := range []struct {
+		name, finish, content, reasoning string
+		withTool                         bool
+	}{
+		{name: "truncated", finish: "length", content: "partial"},
+		{name: "error", finish: "error", content: "upstream error"},
+		{name: "missing_finish", content: "unconfirmed"},
+		{name: "filtered_reasoning", finish: "content_filter", reasoning: "partial"},
+		{name: "tool_calls", finish: "tool_calls", content: "calling", withTool: true},
+		{name: "tool_with_stop", finish: "stop", content: "calling", withTool: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			message := llm.Message{"role": "assistant", "content": scenario.content, "reasoning_content": scenario.reasoning}
+			if scenario.withTool {
+				message["tool_calls"] = []any{map[string]any{
+					"id": "call", "type": "function", "function": map[string]any{"name": "read", "arguments": "{}"},
+				}}
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				_ = json.NewEncoder(writer).Encode(map[string]any{
+					"choices": []any{map[string]any{"finish_reason": scenario.finish, "message": message}},
+				})
+			}))
+			defer server.Close()
+			manager := New(1, llm.NewProvider("test", server.URL, "test"), nil, nil)
+			manager.AppendSystem("rules")
+			manager.AppendUser("original question")
+			manager.AppendAssistant(llm.Message{"role": "assistant", "content": "answer"})
+			original := make([]llm.Message, manager.Len())
+			for index, entry := range manager.Messages {
+				original[index] = cloneMsg(entry)
+			}
+			if err := manager.FullCompact(); err == nil || !reflect.DeepEqual(manager.Messages, original) {
+				t.Fatalf("manual compact: err=%v history=%v", err, manager.Messages)
+			}
+			_, err := manager.PrepareForAPIContext(context.Background(), llm.RequestOptions{})
+			if err != nil || manager.continuousFails != 1 || !reflect.DeepEqual(manager.Messages, original) {
+				t.Fatalf("auto compact: err=%v failures=%d history=%v", err, manager.continuousFails, manager.Messages)
+			}
+		})
 	}
 }

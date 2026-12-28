@@ -57,13 +57,17 @@ func (m *Manager) FullCompactContext(ctx context.Context, options llm.RequestOpt
 	}
 	resp := m.provider.ParseResponse(raw)
 	summary := compactSummaryText(resp)
-	if summary == "" {
+	hasTools := resp.HasToolCalls || len(resp.ToolCalls) > 0
+	if hasTools || resp.FinishReason != "stop" || summary == "" {
 		m.Messages = m.Messages[:beforeLen]
-		if resp.HasToolCalls {
+		if hasTools {
 			return errors.New("full compact err: model returned tool calls instead of summary")
 		}
 		if resp.FinishReason == "error" && resp.Content != "" {
 			return errors.New("full compact err: " + resp.Content)
+		}
+		if resp.FinishReason != "stop" {
+			return fmt.Errorf("full compact err: incomplete summary (finish_reason=%q)", resp.FinishReason)
 		}
 		return errors.New("full compact err: llm respon null")
 	}
