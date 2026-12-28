@@ -1,5 +1,5 @@
-// Package llm 封装大模型交互：消息类型、Provider 抽象与 HTTP 请求。
-// 对齐 mangopi-cli 的 BaseProvider/OpenAIProvider/DeepSeek/MiniMax/RoutedProvider。
+// Package llm 封装大模型交互：Model、Provider 抽象与 HTTP 请求。
+// 对齐 mangopi-cli 的 BaseProvider/OpenAIProvider/DeepSeek/MiniMax。
 package llm
 
 // Message 是对话消息。为兼容多家 provider 的非标准字段，
