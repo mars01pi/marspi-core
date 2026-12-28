@@ -37,8 +37,8 @@ func (m *Manager) FullCompactContext(ctx context.Context, options llm.RequestOpt
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if m.provider == nil {
-		return errors.New("full compact err: no provider")
+	if m.model == nil {
+		return errors.New("full compact err: no model")
 	}
 	beforeLen := len(m.Messages)
 	prompt := m.CompactPrompt
@@ -46,16 +46,11 @@ func (m *Manager) FullCompactContext(ctx context.Context, options llm.RequestOpt
 		prompt = fullCompactPrompt
 	}
 	m.AppendUser(prompt)
-	timeout, retries := options.Limits()
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	raw, err := llm.RequestContext(ctx, m.provider.APIURL(), m.provider.BuildBody(m.Messages, nil),
-		m.provider.Headers(), timeout, retries)
+	resp, err := llm.Call(ctx, m.model, llm.GenerateRequest{Messages: m.Messages, Options: options}, nil)
 	if err != nil {
 		m.Messages = m.Messages[:beforeLen]
 		return fmt.Errorf("full compact err: %w", err)
 	}
-	resp := m.provider.ParseResponse(raw)
 	summary := compactSummaryText(resp)
 	hasTools := resp.HasToolCalls || len(resp.ToolCalls) > 0
 	if hasTools || resp.FinishReason != "stop" || summary == "" {

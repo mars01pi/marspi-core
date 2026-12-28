@@ -38,15 +38,9 @@ func TestFullCompactNoToolsInRequest(t *testing.T) {
 	defer srv.Close()
 
 	p := llm.NewProvider("gpt-4", srv.URL, "k")
-	m := &Manager{
-		Messages: []llm.Message{
-			{"role": "system", "content": "sys"},
-			{"role": "user", "content": "q"},
-		},
-		provider: p,
-		tools:    []map[string]any{{"type": "function", "function": map[string]any{"name": "read"}}},
-		now:      func() int64 { return 1 },
-	}
+	m := New(100_000, p, []map[string]any{{"type": "function", "function": map[string]any{"name": "read"}}}, nil)
+	m.AppendSystem("sys")
+	m.AppendUser("q")
 	if err := m.fullCompact(); err != nil {
 		t.Fatal(err)
 	}
@@ -74,11 +68,8 @@ func TestFullCompactReasoningFallback(t *testing.T) {
 	defer srv.Close()
 
 	p := llm.NewProvider("deepseek-chat", srv.URL, "k")
-	m := &Manager{
-		Messages: []llm.Message{{"role": "user", "content": "q"}},
-		provider: p,
-		now:      func() int64 { return 1 },
-	}
+	m := New(100_000, p, nil, nil)
+	m.AppendUser("q")
 	if err := m.fullCompact(); err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +92,8 @@ func TestFullCompactRollbackOnFailure(t *testing.T) {
 
 	p := llm.NewProvider("gpt-4", srv.URL, "k")
 	orig := []llm.Message{{"role": "user", "content": "q"}}
-	m := &Manager{Messages: append([]llm.Message(nil), orig...), provider: p, now: func() int64 { return 1 }}
+	m := New(100_000, p, nil, nil)
+	m.Messages = append([]llm.Message(nil), orig...)
 	err := m.fullCompact()
 	if err == nil || !strings.Contains(err.Error(), "llm respon null") {
 		t.Fatalf("expected null error, got %v", err)
