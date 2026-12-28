@@ -16,7 +16,7 @@ Core 是 `marspi-cli` 和 `marspi-graph` 的底层依赖。**不依赖任何 TUI
 |------|------|
 | [`agent`](./agent/) | **ReAct 主循环**：Runner、事件发射器、LLM 调用 + 工具执行编排 |
 | [`agentctx`](./agentctx/) | **上下文管理**：消息追加、三级压缩（micro / session / full compact） |
-| [`llm`](./llm/) | **LLM Provider 抽象**：OpenAI 兼容 API、流式 SSE、Smart Routing、累加器 |
+| [`llm`](./llm/) | 可注入的 Model、Provider 适配器、流式 SSE、Smart Routing |
 | [`tool`](./tool/) | **工具内核**：Tool 接口、Registry、Provider、schema、执行与取消 |
 | [`mcp`](./mcp/) | **MCP 集成**：stdio MCP 服务器管理，tools/list + tools/call 协议 |
 | [`console`](./console/) | **控制台抽象**：Reporter 接口（Nop / Text / TUI），供 CLI 层注入 |
@@ -50,19 +50,32 @@ LLM 调用 → 解析响应
      └── 有 Content  → 返回最终输出
 ```
 
-```go
-runner := agent.Runner{
-    Provider:   provider,
-    Registry:   registry,
-    Console:    console,
-    Events:     emitter,
-    MaxIter:    100,
-}
+下面的例子使用进程内模型，无需网络或 API Key。
 
-result := runner.Run(ctx, agent.RunConfig{
-    Messages:    msgs,
-    System:      systemPrompt,
-})
+```go
+package main
+
+import (
+    "context"
+    "fmt"
+
+    "github.com/mars/marspi-core/agent"
+    "github.com/mars/marspi-core/agentctx"
+    "github.com/mars/marspi-core/llm"
+)
+
+func main() {
+    model := llm.ModelFunc(func(ctx context.Context, request llm.GenerateRequest, onChunk llm.StreamHandler) (llm.Response, error) {
+        return llm.Response{FinishReason: "stop", Content: "hello"}, ctx.Err()
+    })
+    history := agentctx.NewWithModel(100_000, model, nil)
+    runner := agent.Runner{Model: model, MaxIter: 5}
+    result, err := runner.Run(context.Background(), history, "hi")
+    if err != nil {
+        panic(err)
+    }
+    fmt.Println(result.Content)
+}
 ```
 
 ### 事件系统
@@ -79,19 +92,23 @@ result := runner.Run(ctx, agent.RunConfig{
 
 ---
 
-## 🔌 LLM Provider
+## 🔌 模型调用
 
-支持 OpenAI 兼容 API（DeepSeek、GPT、Claude 等），通过 `llm.Provider` 接口统一：
+`agent.Runner` 和 `agentctx.Manager` 都通过 `llm.Call` 调用模型。可以共享模型，也可以单独为摘要选择模型。
 
 ```go
-type Provider interface {
-    APIURL() string
-    Headers() map[string]string
-    BuildBody(msgs, tools) map[string]any
-    ParseResponse(raw) Response
-    // ...
+type Model interface {
+    Generate(ctx context.Context, request GenerateRequest, onChunk StreamHandler) (Response, error)
 }
 ```
+
+- `GenerateRequest` 的消息和工具定义只读。全量压缩不传工具，使用非流式调用。
+- `llm.Call` 用 `RequestOptions.Timeout` 限制整次调用。模型实现应响应 `ctx` 取消，并自行按 `request.Options.Limits()` 中的重试上限执行。运行时不会再叠加一层重试。
+- `onChunk` 为 nil 时直接返回完整响应。流式实现应在返回前串行提交增量，回调报错时停止，最终仍返回完整响应。Runner 将增量累积后发送 `EventMessageDelta`。
+- 普通完成返回 `FinishReason: "stop"` 和正文。工具调用返回 `ToolCalls`，包含调用 ID、工具名和参数。省略 `RawMessage` 时由 `llm.Call` 构造历史消息。可提供完整的 `RawMessage` 保留协议扩展字段。
+- 旧入口 `Runner.Provider` 和 `agentctx.New` 继续可用。同时传入 `Model` 和 `Provider` 时，Runner 优先使用 `Model`。可选的 `ValidateModel() error` 在每轮准备上下文前执行。
+
+接入现有 OpenAI 兼容 Provider 时，把示例中的模型换成 `llm.FromProvider(llm.NewProvider(modelName, apiURL, apiKey))`。适配器负责 API Key 校验、HTTP、SSE 和流式失败后的非流式回退。回退消耗一次重试预算，取消、超时或回调报错时不会回退。
 
 | 特性 | 说明 |
 |------|------|
@@ -235,8 +252,10 @@ marspi-core/
 │   ├── fullcompact.go   # LLM 全量压缩
 │   ├── persist.go       # 原子写入持久化
 │   └── analyze.go       # Token 分析
-├── llm/                 # LLM Provider
-│   ├── provider.go      # Provider 接口
+├── llm/                 # 模型调用
+│   ├── model.go         # Model、ModelFunc、Call
+│   ├── provider_model.go # Provider 适配器
+│   ├── provider.go      # 请求和响应转换
 │   ├── openai.go        # OpenAI 兼容实现
 │   ├── routed.go        # Smart Routing
 │   ├── sse.go           # SSE 流式解析

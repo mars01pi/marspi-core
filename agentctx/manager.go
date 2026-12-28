@@ -24,15 +24,16 @@ type Manager struct {
 	maxFailures      int
 	maxContext       int
 	runtimeInjection []llm.Message
-	provider         llm.Provider     // 供 full_compact 调用
-	tools            []map[string]any // agent 工具 schema（full compact 不传 tools）
+	model            llm.Model
 	reporter         console.Reporter
 	now              func() int64
 }
 
-// New 构建 Manager。provider/tools 可为 nil（此时 full_compact 不可用）。
-// reporter 可为 nil（使用 console.Nop）。
-func New(maxContext int, provider llm.Provider, tools []map[string]any, reporter console.Reporter) *Manager {
+func New(maxContext int, provider llm.Provider, _ []map[string]any, reporter console.Reporter) *Manager {
+	return NewWithModel(maxContext, llm.FromProvider(provider), reporter)
+}
+
+func NewWithModel(maxContext int, model llm.Model, reporter console.Reporter) *Manager {
 	if reporter == nil {
 		reporter = console.Nop{}
 	}
@@ -41,8 +42,7 @@ func New(maxContext int, provider llm.Provider, tools []map[string]any, reporter
 		autoThreshold: int(float64(maxContext) * 0.8),
 		maxFailures:   3,
 		maxContext:    maxContext,
-		provider:      provider,
-		tools:         tools,
+		model:         model,
 		reporter:      reporter,
 		now:           func() int64 { return time.Now().Unix() },
 	}

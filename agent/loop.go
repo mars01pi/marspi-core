@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/mars/marspi-core/agentctx"
@@ -14,10 +13,11 @@ import (
 )
 
 // ErrMissingAPIKey is returned when the provider has no API key configured.
-var ErrMissingAPIKey = errors.New("model API key is not configured")
+var ErrMissingAPIKey = llm.ErrMissingAPIKey
 
 // Runner 承载运行一次 agent_loop 所需的依赖。
 type Runner struct {
+	Model          llm.Model
 	Provider       llm.Provider
 	Registry       *tool.Registry
 	Events         *Emitter
@@ -69,8 +69,12 @@ func (r *Runner) Run(runCtx context.Context, ctx *agentctx.Manager, userInput st
 		result := out
 		r.emit(Event{Type: EventRunEnd, Result: &result})
 	}()
-	if ctx == nil || r.Provider == nil {
-		return out, errors.New("agent requires a context manager and provider")
+	model := r.Model
+	if model == nil {
+		model = llm.FromProvider(r.Provider)
+	}
+	if ctx == nil || model == nil {
+		return out, errors.New("agent requires a context manager and model")
 	}
 	ctx.AppendUser(userInput)
 	tools := []map[string]any(nil)
@@ -80,7 +84,7 @@ func (r *Runner) Run(runCtx context.Context, ctx *agentctx.Manager, userInput st
 			return out, runErr
 		}
 	}
-	logx.Debugf("agent loop start: model=%s tools=%d stream=%v", r.Provider.Model(), len(tools), r.Stream)
+	logx.Debugf("agent loop start: tools=%d stream=%v", len(tools), r.Stream)
 
 	iteration := 0
 	for {
@@ -89,10 +93,11 @@ func (r *Runner) Run(runCtx context.Context, ctx *agentctx.Manager, userInput st
 			runErr = err
 			break
 		}
-		if strings.TrimSpace(r.Provider.APIKey()) == "" {
-			r.emit(Event{Type: EventError, Text: ErrMissingAPIKey.Error()})
-			runErr = ErrMissingAPIKey
-			break
+		if validator, ok := model.(interface{ ValidateModel() error }); ok {
+			if err := validator.ValidateModel(); err != nil {
+				r.emit(Event{Type: EventError, Text: err.Error()})
+				return out, err
+			}
 		}
 
 		iteration++
@@ -108,7 +113,7 @@ func (r *Runner) Run(runCtx context.Context, ctx *agentctx.Manager, userInput st
 		}
 		logx.Debugf("request iteration=%d messages=%d", iteration, len(msgs))
 
-		resp, err := r.callLLM(runCtx, msgs, tools, iteration)
+		resp, err := r.callLLM(runCtx, model, msgs, tools, iteration)
 		r.emit(Event{Type: EventLLMEnd, Iteration: iteration, Usage: resp.Usage,
 			ContextTokens: ctx.TotalTokens(), MaxContext: r.MaxContext})
 
@@ -135,7 +140,7 @@ func (r *Runner) Run(runCtx context.Context, ctx *agentctx.Manager, userInput st
 		r.emit(Event{Type: EventTurnEnd, Iteration: iteration})
 
 		if resp.Content == "" && resp.ReasoningContent == "" && !resp.HasToolCalls {
-			msg := formatEmptyResponse(resp, r.Provider.Model())
+			msg := formatEmptyResponse(resp)
 			r.emit(Event{Type: EventError, Text: msg})
 			runErr = errors.New(msg)
 			break
@@ -196,8 +201,8 @@ func (r *Runner) emit(ev Event) {
 	}
 }
 
-func formatEmptyResponse(resp llm.Response, model string) string {
-	return "empty model response (finish_reason=" + resp.FinishReason + ", model=" + model + ")"
+func formatEmptyResponse(resp llm.Response) string {
+	return "empty model response (finish_reason=" + resp.FinishReason + ", model=" + resp.Model + ")"
 }
 
 func llmSpinnerText() string { return "Request..." }
