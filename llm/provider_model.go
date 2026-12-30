@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-
-	"github.com/mars/marspi-core/logx"
 )
 
 var ErrMissingAPIKey = errors.New("model API key is not configured")
@@ -34,10 +32,12 @@ func (model providerModel) Generate(ctx context.Context, request GenerateRequest
 	}
 	provider := model.provider
 	timeout, retries := request.Options.Limits()
+	client := request.Options.HTTPClient
+	logger := request.Options.Logger
 	body := provider.BuildBody(request.Messages, request.Tools)
 	if onChunk != nil {
 		var handlerErr error
-		response, err := StreamChat(ctx, provider.APIURL(), body, provider.Headers(), timeout, func(chunk StreamChunk) error {
+		response, err := StreamChatWithClient(ctx, client, logger, provider.APIURL(), body, provider.Headers(), timeout, func(chunk StreamChunk) error {
 			handlerErr = onChunk(chunk)
 			return handlerErr
 		})
@@ -50,10 +50,10 @@ func (model providerModel) Generate(ctx context.Context, request GenerateRequest
 		if handlerErr != nil || retries == 0 || ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return response, err
 		}
-		logx.Debugf("stream failed, fallback blocking: %v", err)
+		resolveLogger(logger).Debugf("stream failed, fallback blocking: %v", err)
 		retries--
 	}
-	raw, err := RequestContext(ctx, provider.APIURL(), body, provider.Headers(), timeout, retries)
+	raw, err := RequestContextWithClient(ctx, client, logger, provider.APIURL(), body, provider.Headers(), timeout, retries)
 	if err != nil {
 		return Response{}, err
 	}

@@ -28,7 +28,7 @@ func (runner *Runner) callLLM(ctx context.Context, model llm.Model, messages []l
 		}
 	}
 	response, err := llm.Call(ctx, model, llm.GenerateRequest{
-		Messages: messages, Tools: tools, Options: runner.RequestOptions,
+		Messages: messages, Tools: tools, Options: runner.requestOptions(),
 	}, onChunk)
 	if err != nil {
 		return response, err
