@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"time"
 
@@ -21,6 +20,12 @@ func Request(url string, body map[string]any, headers map[string]string, timeout
 
 // RequestContext 与 Request 相同，但支持通过 ctx 取消进行中的 HTTP 请求。
 func RequestContext(ctx context.Context, url string, body map[string]any, headers map[string]string, timeout time.Duration, maxRetries int) (map[string]any, error) {
+	return RequestContextWithClient(ctx, nil, nil, url, body, headers, timeout, maxRetries)
+}
+
+// RequestContextWithClient 使用调用方提供的 HTTP client 和 Logger 发起请求。
+// client 或 logger 为空时分别使用标准 HTTP client 和兼容现有行为的默认 logger。
+func RequestContextWithClient(ctx context.Context, client HTTPClient, logger logx.Logger, url string, body map[string]any, headers map[string]string, timeout time.Duration, maxRetries int) (map[string]any, error) {
 	if headers == nil {
 		headers = map[string]string{"Content-Type": "application/json"}
 	}
@@ -28,15 +33,18 @@ func RequestContext(ctx context.Context, url string, body map[string]any, header
 	if err != nil {
 		return nil, err
 	}
-	logx.Debugf("POST %s (%d bytes)", url, len(payload))
-	client := &http.Client{Timeout: timeout}
+	client = resolveHTTPClient(client)
+	logger = resolveLogger(logger)
+	logger.Debugf("POST %s (%d bytes)", url, len(payload))
 	var lastErr error
 	for attempt := 0; attempt <= maxRetries; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(payload))
+		attemptCtx, cancel := withTimeout(ctx, timeout)
+		req, err := http.NewRequestWithContext(attemptCtx, "POST", url, bytes.NewReader(payload))
 		if err != nil {
+			cancel()
 			return nil, err
 		}
 		for k, v := range headers {
@@ -44,10 +52,15 @@ func RequestContext(ctx context.Context, url string, body map[string]any, header
 		}
 		resp, err := client.Do(req)
 		if err != nil {
+			cancel()
+			if resp != nil && resp.Body != nil {
+				_ = resp.Body.Close()
+			}
 			lastErr = err
 		} else {
 			data, rerr := io.ReadAll(resp.Body)
-			resp.Body.Close()
+			_ = resp.Body.Close()
+			cancel()
 			if rerr != nil {
 				lastErr = rerr
 			} else if resp.StatusCode >= 200 && resp.StatusCode < 300 {
@@ -55,7 +68,7 @@ func RequestContext(ctx context.Context, url string, body map[string]any, header
 				if jerr := json.Unmarshal(data, &out); jerr != nil {
 					lastErr = jerr
 				} else {
-					logx.Debugf("HTTP %d (%d bytes)", resp.StatusCode, len(data))
+					logger.Debugf("HTTP %d (%d bytes)", resp.StatusCode, len(data))
 					if msg := apiErrorFromBody(out); msg != "" {
 						return nil, fmt.Errorf("api error: %s", msg)
 					}
@@ -70,7 +83,7 @@ func RequestContext(ctx context.Context, url string, body map[string]any, header
 
 		if attempt < maxRetries {
 			delay := time.Duration(1<<attempt) * time.Second
-			log.Printf("llm request failed (attempt %d/%d), retrying in %.1fs: %v",
+			logger.Debugf("llm request failed (attempt %d/%d), retrying in %.1fs: %v",
 				attempt+1, maxRetries+1, delay.Seconds(), lastErr)
 			select {
 			case <-ctx.Done():
@@ -83,4 +96,25 @@ func RequestContext(ctx context.Context, url string, body map[string]any, header
 		lastErr = errors.New("request failed")
 	}
 	return nil, lastErr
+}
+
+func resolveHTTPClient(client HTTPClient) HTTPClient {
+	if client == nil {
+		return http.DefaultClient
+	}
+	return client
+}
+
+func resolveLogger(logger logx.Logger) logx.Logger {
+	if logger == nil {
+		return logx.Default()
+	}
+	return logger
+}
+
+func withTimeout(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if timeout <= 0 {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, timeout)
 }

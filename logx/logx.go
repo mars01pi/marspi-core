@@ -14,6 +14,24 @@ var (
 	sink   func(string)
 )
 
+// Logger is the minimal debug logging seam used by the runtime.
+type Logger interface {
+	Debugf(format string, args ...any)
+}
+
+// LoggerFunc adapts a function to Logger.
+type LoggerFunc func(format string, args ...any)
+
+func (f LoggerFunc) Debugf(format string, args ...any) {
+	if f != nil {
+		f(format, args...)
+	}
+}
+
+// Default returns the compatibility logger backed by the existing MARS_DEBUG
+// behavior. Embedders can pass their own Logger to avoid process-global state.
+func Default() Logger { return LoggerFunc(Debugf) }
+
 func init() {
 	log.SetPrefix("[marspi] ")
 	log.SetFlags(log.Ltime)

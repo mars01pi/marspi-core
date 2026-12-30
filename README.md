@@ -109,6 +109,20 @@ type Model interface {
 
 接入现有 OpenAI 兼容 Provider 时，把示例中的模型换成 `llm.FromProvider(llm.NewProvider(modelName, apiURL, apiKey))`。适配器负责 API Key 校验、HTTP、SSE 和流式失败后的非流式回退。回退消耗一次重试预算，取消、超时或回调报错时不会回退。
 
+### 运行时依赖注入
+
+`llm.RequestOptions` 支持为一次模型调用注入 `HTTPClient` 和 `Logger`。`agent.Runner` 也可以设置这两个依赖，它们会传递给主模型请求和上下文压缩请求。`RequestOptions` 中显式设置的值优先级更高。
+
+```go
+runner := agent.Runner{
+    Model:      model,
+    HTTPClient: httpClient,
+    Logger:     logger,
+}
+```
+
+未注入依赖时，Core 继续使用标准 HTTP Client 和现有 `MARS_DEBUG` 日志行为。测试和嵌入式宿主可以提供自定义 Client，以观察请求、控制故障或复用连接池。
+
 | 特性 | 说明 |
 |------|------|
 | **流式 SSE** | 实时输出 content / reasoning 增量 |

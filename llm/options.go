@@ -3,8 +3,16 @@ package llm
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"time"
+
+	"github.com/mars/marspi-core/logx"
 )
+
+// HTTPClient is the transport seam used for one or more model requests.
+type HTTPClient interface {
+	Do(*http.Request) (*http.Response, error)
+}
 
 // RequestOptions 控制单次模型调用。零值保留原先的 300 秒、3 次重试。
 // Timeout 覆盖一次调用的全部尝试和退避；MaxRetries 指向 0 时明确禁用重试。
@@ -12,6 +20,8 @@ import (
 type RequestOptions struct {
 	Timeout    time.Duration
 	MaxRetries *int
+	HTTPClient HTTPClient
+	Logger     logx.Logger
 }
 
 func (o RequestOptions) Limits() (time.Duration, int) {

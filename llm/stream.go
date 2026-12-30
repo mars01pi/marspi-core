@@ -38,6 +38,12 @@ type StreamHandler func(chunk StreamChunk) error
 
 // StreamChat 发起 stream:true 的 chat completion，逐 chunk 回调并返回聚合响应。
 func StreamChat(ctx context.Context, url string, body map[string]any, headers map[string]string, timeout time.Duration, onChunk StreamHandler) (Response, error) {
+	return StreamChatWithClient(ctx, nil, nil, url, body, headers, timeout, onChunk)
+}
+
+// StreamChatWithClient 使用调用方提供的 HTTP client 和 Logger 读取 SSE 流。
+// client 或 logger 为空时分别使用标准 HTTP client 和兼容现有行为的默认 logger。
+func StreamChatWithClient(ctx context.Context, client HTTPClient, logger logx.Logger, url string, body map[string]any, headers map[string]string, timeout time.Duration, onChunk StreamHandler) (Response, error) {
 	if headers == nil {
 		headers = map[string]string{"Content-Type": "application/json"}
 	}
@@ -51,10 +57,13 @@ func StreamChat(ctx context.Context, url string, body map[string]any, headers ma
 	if err != nil {
 		return Response{}, err
 	}
-	logx.Debugf("POST stream %s (%d bytes)", url, len(payload))
+	client = resolveHTTPClient(client)
+	logger = resolveLogger(logger)
+	logger.Debugf("POST stream %s (%d bytes)", url, len(payload))
 
-	client := &http.Client{Timeout: timeout}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
+	requestCtx, cancel := withTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(requestCtx, http.MethodPost, url, bytes.NewReader(payload))
 	if err != nil {
 		return Response{}, err
 	}

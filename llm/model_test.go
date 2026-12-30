@@ -6,9 +6,29 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
+
+func TestProviderModelUsesRequestDependenciesForStreamFallback(t *testing.T) {
+	client := &scriptedHTTPClient{responses: []scriptedHTTPResponse{
+		{status: http.StatusServiceUnavailable, body: "temporary"},
+		{status: http.StatusOK, body: `{"choices":[{"finish_reason":"stop","message":{"content":"retried"}}]}`},
+	}}
+	logger := &recordingLogger{}
+	model := FromProvider(NewProvider("test", "http://injected.invalid/chat", "test-key"))
+	retries := 1
+	response, err := Call(context.Background(), model, GenerateRequest{
+		Options: RequestOptions{MaxRetries: &retries, HTTPClient: client, Logger: logger},
+	}, func(StreamChunk) error { return nil })
+	if err != nil || response.Content != "retried" || client.calls != 2 {
+		t.Fatalf("response=%+v err=%v calls=%d", response, err, client.calls)
+	}
+	if len(logger.lines) == 0 || !strings.Contains(strings.Join(logger.lines, "\n"), "fallback blocking") {
+		t.Fatalf("logs=%v", logger.lines)
+	}
+}
 
 func TestProviderModelStreamAndHandlerFailure(t *testing.T) {
 	fixture := loadSSEFixture(t, "stream_text.sse")

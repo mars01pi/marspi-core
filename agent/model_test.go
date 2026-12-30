@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"net/http"
 	"reflect"
 	"testing"
 	"time"
@@ -10,6 +11,36 @@ import (
 	"github.com/mars/marspi-core/agentctx"
 	"github.com/mars/marspi-core/llm"
 )
+
+type runnerTestLogger struct{}
+
+func (*runnerTestLogger) Debugf(string, ...any) {}
+
+func TestRunnerInjectsRequestDependencies(t *testing.T) {
+	client := &http.Client{}
+	logger := &runnerTestLogger{}
+	calls := 0
+	model := llm.ModelFunc(func(_ context.Context, request llm.GenerateRequest, _ llm.StreamHandler) (llm.Response, error) {
+		if request.Options.HTTPClient != client || request.Options.Logger != logger {
+			t.Fatalf("request options lost injected dependencies: %+v", request.Options)
+		}
+		calls++
+		if calls == 1 {
+			return llm.Response{FinishReason: "stop", Content: "summary"}, nil
+		}
+		return llm.Response{FinishReason: "stop", Content: "ok"}, nil
+	})
+	runner := Runner{Model: model, HTTPClient: client, Logger: logger, MaxIter: 1}
+	mgr := agentctx.NewWithModel(1, model, nil)
+	mgr.CompactPrompt = "summarize"
+	mgr.AppendSystem("rules")
+	if _, err := runner.Run(context.Background(), mgr, "hello"); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Fatalf("calls=%d, want compaction and main request", calls)
+	}
+}
 
 func TestInjectedModelToolRoundTripAndStreaming(t *testing.T) {
 	calls := 0

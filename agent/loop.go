@@ -25,6 +25,10 @@ type Runner struct {
 	MaxIter        int
 	Stream         bool // MARS_STREAM
 	RequestOptions llm.RequestOptions
+	// HTTPClient and Logger are fallback dependencies for model calls. Values
+	// explicitly set in RequestOptions take precedence.
+	HTTPClient llm.HTTPClient
+	Logger     logx.Logger
 	// RunTimeout 限制整个运行（含压缩、模型调用和支持 context 的工具），0 表示仅依赖调用方 context。
 	RunTimeout time.Duration
 	// ToolMeta optionally builds execution metadata for each tool call.
@@ -84,7 +88,7 @@ func (r *Runner) Run(runCtx context.Context, ctx *agentctx.Manager, userInput st
 			return out, runErr
 		}
 	}
-	logx.Debugf("agent loop start: tools=%d stream=%v", len(tools), r.Stream)
+	r.debugf("agent loop start: tools=%d stream=%v", len(tools), r.Stream)
 
 	iteration := 0
 	for {
@@ -105,13 +109,13 @@ func (r *Runner) Run(runCtx context.Context, ctx *agentctx.Manager, userInput st
 		r.emit(Event{Type: EventTurnStart, Iteration: iteration})
 		r.emit(Event{Type: EventLLMStart, Text: llmSpinnerText()})
 
-		msgs, prepareErr := ctx.PrepareForAPIContext(runCtx, r.RequestOptions)
+		msgs, prepareErr := ctx.PrepareForAPIContext(runCtx, r.requestOptions())
 		if prepareErr != nil {
 			r.emit(Event{Type: EventLLMEnd, Iteration: iteration, ContextTokens: ctx.TotalTokens(), MaxContext: r.MaxContext})
 			runErr = prepareErr
 			break
 		}
-		logx.Debugf("request iteration=%d messages=%d", iteration, len(msgs))
+		r.debugf("request iteration=%d messages=%d", iteration, len(msgs))
 
 		resp, err := r.callLLM(runCtx, model, msgs, tools, iteration)
 		r.emit(Event{Type: EventLLMEnd, Iteration: iteration, Usage: resp.Usage,
@@ -154,7 +158,7 @@ func (r *Runner) Run(runCtx context.Context, ctx *agentctx.Manager, userInput st
 					ctx.AppendTool(tc.ID, tc.Name, "error: tool skipped because the run ended")
 					continue
 				}
-				logx.Debugf("tool call: %s", tc.Name)
+				r.debugf("tool call: %s", tc.Name)
 				result, done := r.executeTool(runCtx, iteration, tc)
 				ctx.AppendTool(tc.ID, tc.Name, result)
 				if done {
@@ -174,7 +178,7 @@ func (r *Runner) Run(runCtx context.Context, ctx *agentctx.Manager, userInput st
 				break
 			}
 		} else {
-			logx.Debugf("loop exit: finish_reason=%q no tool calls", resp.FinishReason)
+			r.debugf("loop exit: finish_reason=%q no tool calls", resp.FinishReason)
 			if resp.FinishReason == "stop" {
 				out.StopReason = StopModel
 			} else {
@@ -199,6 +203,25 @@ func (r *Runner) emit(ev Event) {
 	if r.Events != nil {
 		r.Events.Emit(ev)
 	}
+}
+
+func (r *Runner) requestOptions() llm.RequestOptions {
+	options := r.RequestOptions
+	if options.HTTPClient == nil {
+		options.HTTPClient = r.HTTPClient
+	}
+	if options.Logger == nil {
+		options.Logger = r.Logger
+	}
+	return options
+}
+
+func (r *Runner) debugf(format string, args ...any) {
+	logger := r.requestOptions().Logger
+	if logger == nil {
+		logger = logx.Default()
+	}
+	logger.Debugf(format, args...)
 }
 
 func formatEmptyResponse(resp llm.Response) string {
